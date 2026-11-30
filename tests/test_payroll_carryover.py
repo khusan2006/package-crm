@@ -6,7 +6,6 @@ opening figure a payroll account starts from, and the rule that a raise prices t
 months from which it was agreed — never the ones already settled.
 """
 
-import calendar
 from datetime import timedelta
 from decimal import Decimal
 
@@ -16,6 +15,7 @@ from django.utils import timezone
 
 from crm.forms import EmployeeBalanceForm, EmployeeForm
 from crm.models import AuditLog, Employee, Expense, SalaryRate
+from crm.tests import month_end_of_full_salary
 
 pytestmark = pytest.mark.django_db
 
@@ -29,9 +29,10 @@ def month_is_over(monkeypatch):
     A wage is earned by the day now, so "this month's wage" is only the whole salary
     once the month has run out — on the 4th it is four days' worth. These tests are
     about what carries from month to month, not about the davomad sheet (that is
-    tests/test_hr_davomad.py), so they are asked on the day the month is complete."""
-    real = timezone.localdate()
-    last = real.replace(day=calendar.monthrange(real.year, real.month)[1])
+    tests/test_hr_davomad.py), so they are asked on the day the month is complete —
+    of a month that, like the one before it, has four Sundays: with a fifth, an
+    unmarked month is one day short of the salary."""
+    last = month_end_of_full_salary(timezone.localdate())
     monkeypatch.setattr(timezone, "localdate", lambda *args, **kwargs: last)
 
 

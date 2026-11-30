@@ -126,6 +126,7 @@ from .models import (
     davomad_start,
     left_after_handover,
     month_span,
+    NORM_SUNDAYS,
     on_davomad,
     payout_for_month,
     payroll_month_of,
@@ -133,9 +134,11 @@ from .models import (
     rest_holidays_in,
     seller_cash_on_hand,
     seller_production_debt,
+    sundays_in,
     TILL_SETTLES_FROM,
     till_cash_on,
     till_days,
+    wage_days_base,
 )
 from .context_processors import SESSION_KEY as ACTING_SELLER_KEY
 from .context_processors import current_acting_seller
@@ -6989,9 +6992,10 @@ def _marked_months(employee_ids):
     """{(employee id, year, month)} holding anything that moves a wage off the salary:
     a davomad row, or a day booked off in advance.
 
-    Present is the default and rows are exceptions, so a finished month missing from
-    this set earned exactly its salary — which lets the carry-forward skip the
-    day-by-day arithmetic for every month nobody wrote anything against."""
+    Present is the default and rows are exceptions, so a finished four-Sunday month
+    missing from this set earned exactly its salary — which lets the carry-forward
+    skip the day-by-day arithmetic for every such month nobody wrote anything
+    against (see `_month_wage` for the fifth-Sunday case)."""
     marked = set()
     for model in (Attendance, Leave):
         rows = model.objects.filter(employee_id__in=employee_ids)
@@ -7014,7 +7018,14 @@ def _month_wage(employee, year, month, salary, marked, today, closed):
     if not on_davomad(year, month):
         return salary
     finished = (year, month) < (today.year, today.month)
-    if finished and (employee.pk, year, month) not in marked:
+    # Only a four-Sunday month comes out as the salary untouched: with a fifth Sunday
+    # the calendar holds one working day fewer than the divisor (`wage_days_base`),
+    # so an unmarked month is a day short and has to go through the arithmetic.
+    if (
+        finished
+        and (employee.pk, year, month) not in marked
+        and sundays_in(year, month) == NORM_SUNDAYS
+    ):
         return salary
     if (year, month) not in closed:
         closed[(year, month)] = rest_holidays_in(year, month)
@@ -7240,6 +7251,11 @@ def employee_list(request):
         # Whether this month's wages are counted by the day at all — before the
         # sheet was switched on they are the flat salary, with no days to total.
         "by_day": on_davomad(year, month),
+        # The month's divisor before anybody's own leave — named in the note above the
+        # table, so a fifth-Sunday month explains why 25 days fall one short.
+        "wage_days": wage_days_base(year, month) - sum(
+            1 for day in rest_holidays_in(year, month) if day.weekday() != SUNDAY
+        ),
         "davomad_from": davomad_start(),
         "export_url": reverse("employee_export") + (f"?{export_qs}" if export_qs else ""),
         "totals": totals,

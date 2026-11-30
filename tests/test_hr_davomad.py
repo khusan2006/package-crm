@@ -144,10 +144,57 @@ def test_paid_leave_keeps_the_wage_and_unpaid_leave_does_not():
 
 
 def test_the_current_month_counts_only_the_days_that_have_come(on_august_12):
-    """August 2026 has 26 working days; by the 12th ten of them are behind us."""
-    worker = make_worker(salary=Decimal("2600000"))
+    """August 2026 is divided by 27 (31 days less four Sundays); by the 12th ten of
+    its working days are behind us."""
+    worker = make_worker(salary=Decimal("2700000"))
     assert worker.earned_in(2026, 8) == Decimal("1000000")
     assert worker.earned_in(2026, 9) == Decimal("0")       # nobody has turned up yet
+
+
+def test_the_divisor_is_the_month_length_less_four_sundays():
+    """26 for a 30-day month, 27 for a 31-day one, 24 for February — whatever the
+    calendar says, a fifth Sunday included."""
+    Holiday.objects.all().delete()       # 1 September would otherwise take one off
+    worker = make_worker()
+    assert worker.working_days_in(2026, 9) == 26     # 30 days, four Sundays
+    assert worker.working_days_in(2026, 11) == 26    # 30 days, FIVE Sundays
+    assert worker.working_days_in(2026, 8) == 27     # 31 days, five Sundays
+    assert worker.working_days_in(2027, 2) == 24
+
+
+AUGUST_SUNDAY = date(2026, 8, 2)     # August 2026: 31 days, five Sundays, 26 working
+
+
+def test_a_fifth_sunday_month_wants_one_sunday_worked():
+    """The divisor is 27 but the calendar holds 26 working days: every one of them is
+    a day short of the salary, and one Sunday worked makes it up."""
+    worker = make_worker()
+    assert worker.earned_in(2026, 8) == WAGE - DAY
+    mark(worker, AUGUST_SUNDAY)
+    assert worker.earned_in(2026, 8) == WAGE
+    mark(worker, date(2026, 8, 9))
+    assert worker.earned_in(2026, 8) == WAGE + DAY
+
+
+def test_a_holiday_still_costs_nothing_on_a_fixed_divisor():
+    """A closed weekday holiday comes off the divisor, so a four-Sunday month stays
+    the salary; one on a Sunday changes nothing — the Sundays are out already."""
+    worker = make_worker()
+    Holiday.objects.create(date=date(2026, 7, 15), name="Firma kuni", rest=True)
+    Holiday.objects.create(date=SUNDAY, name="Yakshanba bayram", rest=True)
+    assert worker.working_days_in(YEAR, MONTH) == 26
+    assert worker.earned_in(YEAR, MONTH) == WAGE
+
+
+def test_an_unmarked_fifth_sunday_month_carries_a_day_short(client, payroll_seller):
+    """The payroll page skips the arithmetic for a finished month nobody marked — but
+    only where that month is the salary. August is not: it carries as 26 days."""
+    worker = make_worker()
+    client.force_login(payroll_seller)
+    september = client.get(reverse("employee_list"), {"oy": "2026-09"})
+    row = {r["employee"].pk: r for r in september.context["rows"]}[worker.pk]
+    assert row["carried"] == WAGE + (WAGE - DAY)       # July full, August a day short
+    assert row["carried"] == worker.balance_through(2026, 8)
 
 
 def test_a_raise_does_not_reprice_the_days_of_an_earlier_month(admin_user):

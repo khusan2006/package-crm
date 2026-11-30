@@ -48,16 +48,30 @@ from .models import (
     Sale,
     SaleItem,
     StockEntry,
+    NORM_SUNDAYS,
     client_advance_balance,
     left_after_handover,
     seller_cash_on_hand,
     seller_production_debt,
     seller_withdrawable_profit,
+    sundays_in,
     till_cash_on,
     till_days,
     till_on,
 )
 from .utils import UZ_MONTH_NAMES, uz_month
+
+
+def month_end_of_full_salary(today):
+    """The last day of the first month from `today` on that — like the month before
+    it — has four Sundays. An unmarked month on the davomad sheet is exactly the
+    salary only then; a fifth Sunday leaves it one day short (`wage_days_base`)."""
+    year, month = today.year, today.month
+    while True:
+        prev = (year, month - 1) if month > 1 else (year - 1, 12)
+        if sundays_in(year, month) == NORM_SUNDAYS == sundays_in(*prev):
+            return date(year, month, calendar.monthrange(year, month)[1])
+        year, month = (year, month + 1) if month < 12 else (year + 1, 1)
 from .views import (
     XLSX_CONTENT_TYPE,
     _apply_advance_to_open_sales,
@@ -3874,9 +3888,9 @@ class EmployeePayrollTests(BaseSetup):
     def setUp(self):
         # A wage is earned by the day now (tests/test_hr_davomad.py), so "this month's
         # wage" is the whole salary only once the month has run out. These cases are
-        # about payouts measured against a month, so they are asked on its last day.
-        real = timezone.localdate()
-        last = real.replace(day=calendar.monthrange(real.year, real.month)[1])
+        # about payouts measured against a month, so they are asked on its last day —
+        # of a four-Sunday month, where an unmarked month is the salary to the so'm.
+        last = month_end_of_full_salary(timezone.localdate())
         pinned = mock.patch.object(timezone, "localdate", lambda *args, **kwargs: last)
         pinned.start()
         self.addCleanup(pinned.stop)

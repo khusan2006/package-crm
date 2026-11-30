@@ -124,7 +124,7 @@ edi.{% endcomment %}
   <div class="card-head">
     <h2 style="margin:0;">Oylik hisobi · {{ month_label }}</h2>
     {# Oy o'rtasida «ishlab topdi» oylikdan kichik chiqadi — sababi shu yerda aytiladi #}
-    {% if by_day and is_current_month %}<span class="wage-asof">Hisob bugungacha — {% now "d.m.Y" %}. Oy oxirigacha to'liq ishlagan xodimga oyligining o'zi chiqadi.</span>{% endif %}
+    {% if by_day and is_current_month %}<span class="wage-asof">Hisob bugungacha — {% now "d.m.Y" %}. Oylik {{ wage_days }} kunga bo'linadi — shuncha kun ishlagan xodimga oyligining o'zi chiqadi.</span>{% endif %}
   </div>
 
   {% if rows %}

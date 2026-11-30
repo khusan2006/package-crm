@@ -1296,7 +1296,8 @@ def rest_dates_in_month(year, month, holidays=None):
     holidays the firm closes for.
 
     ONE function decides what a rest day is, and everything about a wage is derived
-    from it: the divisor is the month minus these days, the days that can be missed
+    from it: the divisor is `wage_days_base` less the ones that are not Sundays, the
+    days that can be missed
     are the month minus these days, and a day worked that IS one of these is the extra
     that goes on top. Written in two places, the divisor and the bonus would disagree
     the first time a rule changed, and a worker would be paid for a day twice or not
@@ -1309,6 +1310,28 @@ def rest_dates_in_month(year, month, holidays=None):
     total = calendar.monthrange(year, month)[1]
     days = (date(year, month, day) for day in range(1, total + 1))
     return {day for day in days if day in holidays or day.weekday() == SUNDAY}
+
+
+# The Sundays the wage divisor assumes every month has, whatever the calendar says.
+NORM_SUNDAYS = 4
+
+
+def wage_days_base(year, month):
+    """What a month's salary is divided by before holidays and leave: its length less
+    four Sundays — 26 for a 30-day month, 27 for a 31-day one, 24 for February.
+
+    Fixed by the month's LENGTH rather than counted off the calendar, because that is
+    how the firm prices a day (30.11.2026). A month with a fifth Sunday therefore has
+    one working day fewer than the divisor, and the worker makes it up by working one
+    of the Sundays; skip all five and the month comes out one day short."""
+    return calendar.monthrange(year, month)[1] - NORM_SUNDAYS
+
+
+def sundays_in(year, month):
+    total = calendar.monthrange(year, month)[1]
+    return sum(
+        1 for day in range(1, total + 1) if date(year, month, day).weekday() == SUNDAY
+    )
 
 
 class Employee(models.Model):
@@ -1421,7 +1444,8 @@ class Employee(models.Model):
 
         Earned, not agreed: the figure comes off the davomad sheet (`earned_in`), so a
         week missed is a smaller wage and a Sunday worked a bigger one. A finished
-        month nobody wrote anything against is the salary itself, to the so'm."""
+        four-Sunday month nobody wrote anything against is the salary itself, to the
+        so'm; with a fifth Sunday it is one day short of it."""
         if not self.accrues_in(year, month):
             return Decimal("0")
         return self.earned_in(year, month, holidays, salary)
@@ -1463,17 +1487,19 @@ class Employee(models.Model):
         return day not in unpaid
 
     def working_days_in(self, year, month, holidays=None):
-        """How many days of that month this worker is due to work — the divisor the
-        monthly salary is spread over.
+        """The divisor the monthly salary is spread over: `wage_days_base` (the month's
+        length less four Sundays), less every weekday this worker rests on with pay.
 
-        Sundays stay out: the salary is owed for six days a week, so a rested Sunday
-        costs nothing. A closed holiday leaves the divisor too, which is what "dam olsa
-        ham oylik beriladi" means arithmetically: the month is worth the salary over
-        fewer days, so somebody who takes the holiday off is paid in full. Paid leave
-        does the same for one person."""
-        return calendar.monthrange(year, month)[1] - len(
-            self.rest_dates_in(year, month, holidays)
+        A closed holiday leaves the divisor, which is what "dam olsa ham oylik
+        beriladi" means arithmetically: the month is worth the salary over fewer days,
+        so somebody who takes the holiday off loses nothing by it. Paid leave does the
+        same for one person. Either one landing on a Sunday changes nothing — the
+        Sundays are already out of the base."""
+        off_weekdays = sum(
+            1 for day in self.rest_dates_in(year, month, holidays)
+            if day.weekday() != SUNDAY
         )
+        return max(wage_days_base(year, month) - off_weekdays, 0)
 
     def _raw_daily_rate_in(self, year, month, holidays=None, salary=None):
         """A day's pay at full precision, for computing with.
@@ -1559,8 +1585,10 @@ class Employee(models.Model):
         """What this month's work is worth — before anything already drawn against it.
 
         Days times a day's pay, with the day's pay derived from the salary so that a
-        full month reproduces the salary exactly. A missed working day comes off; a
-        day off worked goes on top.
+        month of exactly `working_days_in` days reproduces the salary to the so'm. A
+        missed working day comes off; a day off worked goes on top. In a month with a
+        fifth Sunday the calendar holds one working day fewer than the divisor, so the
+        salary needs one Sunday worked.
 
         A month before the sheet was switched on (`on_davomad`) is the flat salary,
         whatever has been written against it since.
