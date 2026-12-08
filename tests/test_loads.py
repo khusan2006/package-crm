@@ -2389,10 +2389,10 @@ def edit_sale(client, user, sale, **line):
     return client.post(f"/sales/{sale.pk}/edit/", data)
 
 
-def test_editing_a_sale_updates_its_stop(client, seller_user, paket):
+def test_editing_a_sale_updates_its_stop(client, seller_user, admin_user, paket):
     sell(client, seller_user, make_client(seller_user, "Anvar"), paket, weight="120")
     sale = Sale.objects.get()
-    resp = edit_sale(client, seller_user, sale, weight="95")
+    resp = edit_sale(client, admin_user, sale, weight="95")  # sale edits are admin-only
     assert resp.status_code in (200, 302)
     assert sale.load_item.lines.get().kg == Decimal("95")
 

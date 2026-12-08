@@ -1617,6 +1617,7 @@ def _client_delete_extras(client):
     return records, balances
 
 
+@role_required(User.Role.ADMIN)  # deleting a client deletes its sales, which are admin-only
 def client_delete(request, pk):
     """Delete a client outright — debt, advance and all. Their sales (with the items,
     payments and returns on them) and their advance movements go with them, so the
@@ -10269,6 +10270,7 @@ def _sale_edit_message(overpay, refunded):
     )
 
 
+@role_required(User.Role.ADMIN)  # client rule: sellers can't change a sale once entered
 @transaction.atomic
 def sale_edit(request, pk):
     """Edit a sale — including correcting a price that turns out to have been wrong
@@ -10697,6 +10699,7 @@ def _return_message(total, to_debt, excess, refunded):
     return " ".join(parts)
 
 
+@role_required(User.Role.ADMIN)
 def sale_delete(request, pk):
     """Delete a sale outright. Any payments and returns booked against it are reversed
     with it — they cascade — and the client's advance is reconciled so freed credit

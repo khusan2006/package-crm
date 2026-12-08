@@ -440,10 +440,18 @@ class RoleScopingTests(BaseSetup):
         response = self.client.get(reverse("sale_list"))
         self.assertEqual(len(response.context["page"].object_list), 2)
 
-    def test_sales_cannot_edit_others_sale(self):
-        self.client.force_login(self.sales1)
-        response = self.client.get(reverse("sale_edit", args=[self.sale2.pk]))
-        self.assertEqual(response.status_code, 404)
+    def test_only_admin_can_edit_or_delete_a_sale(self):
+        # Client rule: once entered, a sale is changed by the admin only — not even
+        # by the seller who entered it, nor a manager.
+        for user in (self.sales1, self.manager):
+            self.client.force_login(user)
+            for name in ("sale_edit", "sale_delete"):
+                url = reverse(name, args=[self.sale1.pk])
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertTrue(Sale.objects.filter(pk=self.sale1.pk).exists())
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse("sale_edit", args=[self.sale1.pk])).status_code, 200)
 
     def test_sales_sees_only_own_clients(self):
         self.client.force_login(self.sales1)
@@ -1958,7 +1966,7 @@ class SaleIntegrityTests(BaseSetup):
         sale = self._paid_sale()
         payment_ids = list(sale.payments.values_list("pk", flat=True))
         self.assertTrue(payment_ids)  # it really was paid
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self.client.post(reverse("sale_delete", args=[sale.pk]))
         self.assertFalse(Sale.objects.filter(pk=sale.pk).exists())
         self.assertFalse(Payment.objects.filter(pk__in=payment_ids).exists())
@@ -1974,6 +1982,7 @@ class SaleIntegrityTests(BaseSetup):
              "restock": "on", "settlement": "refund"},
         )
         self.assertEqual(Return.objects.filter(sale=sale).count(), 1)
+        self.client.force_login(self.admin)
         self.client.post(reverse("sale_delete", args=[sale.pk]))
         self.assertFalse(Sale.objects.filter(pk=sale.pk).exists())
         self.assertEqual(Return.objects.filter(sale=sale).count(), 0)
@@ -1983,13 +1992,13 @@ class SaleIntegrityTests(BaseSetup):
 
     def test_can_delete_sale_without_payments(self):
         sale = make_sale(self.client1, self.sales1, self.product, is_debt=True)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self.client.post(reverse("sale_delete", args=[sale.pk]))
         self.assertFalse(Sale.objects.filter(pk=sale.pk).exists())
 
     def test_edit_cannot_drop_total_below_paid(self):
         sale = self._paid_sale()  # 240000 paid in full
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         # 5 kg × 24000 = 120000, below the 240000 already paid — must be rejected
         response = self.client.post(
             reverse("sale_edit", args=[sale.pk]), self._edit_post(sale, "5")
@@ -1999,7 +2008,7 @@ class SaleIntegrityTests(BaseSetup):
 
     def test_edit_allowed_when_total_stays_at_or_above_paid(self):
         sale = self._paid_sale()
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         # 12 kg × 24000 = 288000, above the 240000 paid — allowed
         self.client.post(reverse("sale_edit", args=[sale.pk]), self._edit_post(sale, "12"))
         self.assertEqual(sale.items.get().weight, Decimal("12"))
@@ -2053,7 +2062,7 @@ class PaymentVoidTests(BaseSetup):
         # Voiding a payment first, then deleting the sale, still leaves nothing behind.
         sale = make_sale(self.client1, self.sales1, self.product)
         payment = sale.payments.get()
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         self.client.post(reverse("payment_delete", args=[payment.pk]))
         self.client.post(reverse("sale_delete", args=[sale.pk]))
         self.assertFalse(Sale.objects.filter(pk=sale.pk).exists())
@@ -5492,10 +5501,12 @@ class ClientLastPriceTests(BaseSetup):
         self.assertIn('"price": "24000"', body)
 
     def test_edit_form_leaves_its_own_receipt_out(self):
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         response = self.client.get(reverse("sale_edit", args=[self.sale1.pk]))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["client_last_price_json"], {})
+        # The admin sees other clients' prices; this client's only receipt is the one
+        # being edited, so it has none.
+        self.assertNotIn(str(self.client1.pk), response.context["client_last_price_json"])
 
 
 class InnerPageBackTests(BaseSetup):
@@ -5813,7 +5824,7 @@ class ClientDeleteTests(BaseSetup):
 
     def test_client_with_debt_and_advance_is_deleted_with_everything_on_it(self):
         buyer, debt, paid = self._owing_client_with_advance()
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         response = self.client.post(reverse("client_delete", args=[buyer.pk]))
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Client.objects.filter(pk=buyer.pk).exists())
@@ -5827,7 +5838,7 @@ class ClientDeleteTests(BaseSetup):
 
     def test_dialog_spells_out_what_goes(self):
         buyer, _, _ = self._owing_client_with_advance()
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         response = self.client.get(reverse("client_delete", args=[buyer.pk]))
         self.assertContains(response, "2 ta sotuv")
         self.assertContains(response, "2 ta to&#x27;lov")
@@ -5838,7 +5849,7 @@ class ClientDeleteTests(BaseSetup):
 
     def test_audit_line_keeps_what_was_on_the_account(self):
         buyer, _, _ = self._owing_client_with_advance()
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self.client.post(reverse("client_delete", args=[buyer.pk]))
         entry = AuditLog.objects.get(target_type="Mijoz", action=AuditLog.Action.DELETE)
         self.assertIn("Qarzdor mijoz", entry.summary)
@@ -5847,16 +5858,20 @@ class ClientDeleteTests(BaseSetup):
 
     def test_empty_client_dialog_has_no_money_warning(self):
         buyer = Client.objects.create(name="Bo'sh mijoz", owner=self.sales1)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         response = self.client.get(reverse("client_delete", args=[buyer.pk]))
         self.assertNotContains(response, "qayta hisoblanadi")
 
-    def test_seller_cannot_delete_another_sellers_client(self):
-        self.client.force_login(self.sales1)
-        response = self.client.post(reverse("client_delete", args=[self.client2.pk]))
-        self.assertEqual(response.status_code, 404)
-        self.assertTrue(Client.objects.filter(pk=self.client2.pk).exists())
-        self.assertTrue(Sale.objects.filter(pk=self.sale2.pk).exists())
+    def test_only_admin_can_delete_a_client(self):
+        # Deleting a client deletes their sales, and sales are admin-only — so not
+        # even the seller who owns the client, nor a manager, may do it.
+        for user in (self.sales1, self.manager):
+            self.client.force_login(user)
+            url = reverse("client_delete", args=[self.client1.pk])
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertTrue(Client.objects.filter(pk=self.client1.pk).exists())
+        self.assertTrue(Sale.objects.filter(pk=self.sale1.pk).exists())
 
 
 class AuditCoverageTests(BaseSetup):
@@ -6183,7 +6198,7 @@ class SalePriceCorrectionTests(BaseSetup):
         # 10 kg x 24 000 = 240 000, paid in full. Dropping to 18 000 leaves the client
         # 60 000 over-paid — the edit must stop and ask, not guess.
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         till = seller_cash_on_hand(self.sales1)
         response = self._edit(sale, "18000")
         self.assertEqual(response.status_code, 200)
@@ -6194,7 +6209,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_advance_route_leaves_the_cash_in_the_till(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         till = seller_cash_on_hand(self.sales1)
         self._edit(sale, "18000", settlement="advance")
         self.assertEqual(sale.items.get().price, Decimal("18000"))
@@ -6210,7 +6225,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_refund_route_takes_the_cash_out_of_the_till(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         till = seller_cash_on_hand(self.sales1)
         self._edit(sale, "18000", settlement="refund")
         self.assertEqual(sale.settled_amount, Decimal("60000"))
@@ -6221,7 +6236,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_cash_refund_is_blocked_when_the_till_is_short(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         Expense.objects.create(
             amount=seller_cash_on_hand(self.sales1) - Decimal("5000"),
             category="Boshqa", date=timezone.localdate(), created_by=self.sales1,
@@ -6236,7 +6251,7 @@ class SalePriceCorrectionTests(BaseSetup):
     def test_credit_settles_the_clients_other_open_debts(self):
         sale = make_sale(self.client1, self.sales1, self.product)
         other = make_sale(self.client1, self.sales1, self.product, is_debt=True)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self._edit(sale, "18000", settlement="advance")
         # 240 000 owed on the other receipt, 60 000 of credit lands on it.
         self.assertEqual(self._remaining(other), Decimal("180000"))
@@ -6244,7 +6259,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_correction_never_counts_as_till_income(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         before = Payment.objects.till_income().count()
         self._edit(sale, "18000", settlement="advance")
         self.assertTrue(self._settlements(sale).exists())
@@ -6254,7 +6269,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_raising_the_price_needs_no_question(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         response = self._edit(sale, "30000")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(sale.items.get().price, Decimal("30000"))
@@ -6263,7 +6278,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_dropping_the_weight_warns_that_a_return_may_be_meant(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         response = self._edit(sale, "24000", weight="8")
         self.assertContains(response, "Qaytarish")
         # Still allowed, just flagged — the seller decides which event it was.
@@ -6272,7 +6287,7 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_correction_settles_on_top_of_an_existing_return(self):
         sale = make_sale(self.client1, self.sales1, self.product)  # 240 000, paid
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self.client.post(
             reverse("sale_return", args=[sale.pk]),
             {"sale_item": sale.items.first().pk, "weight": "2", "restock": "on"},
@@ -6292,7 +6307,7 @@ class SalePriceCorrectionTests(BaseSetup):
     def test_deleting_a_corrected_sale_reclaims_the_spent_credit(self):
         sale = make_sale(self.client1, self.sales1, self.product)
         other = make_sale(self.client1, self.sales1, self.product, is_debt=True)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self._edit(sale, "18000", settlement="advance")
         self.assertEqual(self._remaining(other), Decimal("180000"))
         self.client.post(reverse("sale_delete", args=[sale.pk]))
@@ -6302,14 +6317,14 @@ class SalePriceCorrectionTests(BaseSetup):
 
     def test_correction_is_audited_with_where_the_money_went(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self._edit(sale, "18000", settlement="advance")
         entry = AuditLog.objects.filter(action="update", target_id=sale.pk).latest("pk")
         self.assertIn("avansga", entry.summary)
 
     def test_sale_detail_shows_the_correction_without_any_return(self):
         sale = make_sale(self.client1, self.sales1, self.product)
-        self.client.force_login(self.sales1)
+        self.client.force_login(self.admin)
         self._edit(sale, "18000", settlement="refund")
         response = self.client.get(reverse("sale_detail", args=[sale.pk]))
         self.assertContains(response, "Mijozga qaytarilgan pul")
@@ -7989,6 +8004,7 @@ class WeightSumTests(BaseSetup):
     def test_edit_shows_the_total_without_padding(self):
         self._sale("100+20+50")
         sale = self._last_item().sale
+        self.client.force_login(self.admin)
         response = self.client.get(reverse("sale_edit", args=[sale.pk]))
         self.assertContains(response, 'value="170"')
         self.assertContains(response, 'value="3"')

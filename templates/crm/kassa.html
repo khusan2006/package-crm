@@ -183,8 +183,8 @@ eslatmasining ko'rinishidan foydalanadi — ikkalasi ham «shu yerga qarang» de
           <a class="icon-action act-edit" href="{% url 'profit_payout_edit' t.pk %}" data-modal title="Foyda topshiruvini tahrirlash">{% include "crm/_ico_edit.html" %}</a>
           {% elif t.kind == 'refund' %}{% if user.can_see_all_records or t.created_by == user %}
           {# A price correction has no return behind it, so its action opens the sale. #}
-          {% if t.is_adjust and t.sale_pk %}
-          <a class="icon-action act-edit" href="{% url 'sale_edit' t.sale_pk %}" data-modal title="Sotuvni tahrirlash">{% include "crm/_ico_edit.html" %}</a>
+          {% if t.is_adjust and t.sale_pk %}{% if user.is_admin_role %}
+          <a class="icon-action act-edit" href="{% url 'sale_edit' t.sale_pk %}" data-modal title="Sotuvni tahrirlash">{% include "crm/_ico_edit.html" %}</a>{% endif %}
           {% elif t.return_pk %}
           <a class="icon-action act-edit" href="{% url 'return_edit' t.return_pk %}" data-modal title="Qaytarishni tahrirlash">{% include "crm/_ico_edit.html" %}</a>
           {% endif %}
